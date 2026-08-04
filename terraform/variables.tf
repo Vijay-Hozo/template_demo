@@ -1,173 +1,171 @@
-# ── Organisation & billing ───────────────────────────────────────────────────
-
-variable "billing_account_id" {
-  description = "Billing account to attach every project to, e.g. 012345-6789AB-CDEF01. Needs roles/billing.user to attach, and roles/billing.admin to create budgets."
-  type        = string
-
-  validation {
-    condition     = can(regex("^[A-Z0-9]{6}-[A-Z0-9]{6}-[A-Z0-9]{6}$", var.billing_account_id))
-    error_message = "billing_account_id must look like 012345-6789AB-CDEF01."
-  }
-}
-
-variable "folder_id" {
-  description = "Folder to create the projects under, digits only. Preferred over org_id — a folder scopes IAM and policy to just these environments. Leave null to create at organization level."
-  type        = string
-  default     = null
-
-  validation {
-    condition     = var.folder_id == null || can(regex("^[0-9]+$", var.folder_id))
-    error_message = "folder_id must be digits only — strip any 'folders/' prefix."
-  }
-}
-
-variable "org_id" {
-  description = "Organization to create the projects under. Used only when folder_id is null."
-  type        = string
-  default     = null
-
-  validation {
-    condition     = var.org_id == null || can(regex("^[0-9]+$", var.org_id))
-    error_message = "org_id must be digits only."
-  }
-}
-
-# ── Naming ───────────────────────────────────────────────────────────────────
-
-variable "project_prefix" {
-  description = "Prefix for generated project IDs. Kept short — project IDs are capped at 30 characters and a random suffix is appended."
+variable "project_name" {
+  description = "Short project name used to prefix every resource."
   type        = string
   default     = "synfra-app"
 
   validation {
-    condition     = can(regex("^[a-z][a-z0-9-]{3,15}$", var.project_prefix))
-    error_message = "project_prefix must be 4-16 characters, start with a lowercase letter, and contain only lowercase letters, digits or hyphens."
+    condition     = can(regex("^[a-z0-9][a-z0-9-]{1,18}$", var.project_name))
+    error_message = "project_name must be 2-19 characters of lowercase letters, digits or hyphens, and start with a letter or digit."
   }
 }
 
-variable "display_name_prefix" {
-  description = "Human-readable prefix for project display names."
+variable "environment" {
+  description = "Deployment environment. Also used in resource names."
   type        = string
-  default     = "Synfra App"
+  default     = "dev"
+
+  validation {
+    condition     = contains(["dev", "test", "staging", "prod"], var.environment)
+    error_message = "environment must be one of: dev, test, staging, prod."
+  }
 }
 
-variable "region" {
-  description = "Default region for any environment that does not set its own."
+variable "aws_region" {
+  description = "AWS region to deploy into."
   type        = string
-  default     = "us-central1"
+  default     = "us-east-1"
 }
 
-variable "labels" {
-  description = "Labels merged onto every project."
+variable "tags" {
+  description = "Extra tags merged onto every resource."
   type        = map(string)
   default     = {}
 }
 
-# ── The environment map ──────────────────────────────────────────────────────
+# ── Network ──────────────────────────────────────────────────────────────────
 
-variable "environments" {
-  description = <<-EOT
-    Every environment, keyed by name. Adding an entry creates a complete project;
-    removing one deletes just that project.
-
-      region         — region, or null to use var.region
-      subnet_cidr    — subnet range. Must be distinct across environments.
-      is_production  — forces deletion_policy PREVENT and full flow sampling
-      monthly_budget — budget in var.budget_currency, or null for no budget
-      extra_apis     — APIs beyond common_apis for this environment only
-      admin_members  — principals granted roles/editor
-      viewer_members — principals granted roles/viewer
-      labels         — extra labels for this environment only
-  EOT
-
-  type = map(object({
-    region         = optional(string, null)
-    subnet_cidr    = string
-    is_production  = optional(bool, false)
-    monthly_budget = optional(number, null)
-    extra_apis     = optional(list(string), [])
-    admin_members  = optional(list(string), [])
-    viewer_members = optional(list(string), [])
-    labels         = optional(map(string), {})
-  }))
-
-  default = {
-    dev = {
-      subnet_cidr    = "10.10.0.0/20"
-      is_production  = false
-      monthly_budget = 100
-    }
-
-    test = {
-      subnet_cidr    = "10.20.0.0/20"
-      is_production  = false
-      monthly_budget = 200
-    }
-
-    prod = {
-      subnet_cidr    = "10.30.0.0/20"
-      is_production  = true
-      monthly_budget = 2000
-    }
-  }
-
-  validation {
-    condition     = length(var.environments) > 0
-    error_message = "Define at least one environment."
-  }
-
-  validation {
-    condition = alltrue([
-      for name, _ in var.environments : can(regex("^[a-z0-9]{2,10}$", name))
-    ])
-    error_message = "Environment names must be 2-10 lowercase alphanumeric characters — they become part of the project ID."
-  }
-
-  validation {
-    condition = alltrue([
-      for _, env in var.environments : can(cidrhost(env.subnet_cidr, 0))
-    ])
-    error_message = "Every subnet_cidr must be a valid IPv4 CIDR block."
-  }
-}
-
-variable "non_production_deletion_policy" {
-  description = "Deletion policy for non-production projects. DELETE allows `terraform destroy`; PREVENT blocks it. Production is always PREVENT."
+variable "vpc_cidr" {
+  description = "CIDR block for the VPC."
   type        = string
-  default     = "DELETE"
+  default     = "10.0.0.0/16"
 
   validation {
-    condition     = contains(["DELETE", "PREVENT", "ABANDON"], var.non_production_deletion_policy)
-    error_message = "non_production_deletion_policy must be DELETE, PREVENT or ABANDON."
+    condition     = can(cidrhost(var.vpc_cidr, 0))
+    error_message = "vpc_cidr must be a valid IPv4 CIDR block."
   }
 }
 
-# ── APIs ─────────────────────────────────────────────────────────────────────
-
-variable "common_apis" {
-  description = "APIs enabled in every environment. Nothing on GCP works until its API is on, and enablement is per-project."
+variable "data_subnet_cidrs" {
+  description = "Private subnet CIDRs for the database. RDS needs at least two, in different AZs."
   type        = list(string)
-  default = [
-    "compute.googleapis.com",
-    "iam.googleapis.com",
-    "logging.googleapis.com",
-    "monitoring.googleapis.com",
-    "secretmanager.googleapis.com",
-    "storage.googleapis.com",
-    "cloudresourcemanager.googleapis.com",
-  ]
+  default     = ["10.0.20.0/24", "10.0.21.0/24"]
+
+  validation {
+    condition     = length(var.data_subnet_cidrs) >= 2
+    error_message = "RDS requires a subnet group spanning at least two availability zones."
+  }
 }
 
-# ── Budgets ──────────────────────────────────────────────────────────────────
+# ── Engine ───────────────────────────────────────────────────────────────────
 
-variable "budget_currency" {
-  description = "Currency code for budget amounts. Must match the billing account's currency."
+variable "engine_version" {
+  description = "PostgreSQL engine version."
   type        = string
-  default     = "USD"
+  default     = "16.4"
 }
 
-variable "budget_notification_channels" {
-  description = "Cloud Monitoring notification channel IDs to alert. Billing account admins are notified regardless."
-  type        = list(string)
-  default     = []
+variable "parameter_group_family" {
+  description = "Parameter group family. Must match the major version of engine_version."
+  type        = string
+  default     = "postgres16"
+}
+
+variable "instance_class" {
+  description = "RDS instance class."
+  type        = string
+  default     = "db.t4g.micro"
+}
+
+variable "db_port" {
+  description = "Port the database listens on."
+  type        = number
+  default     = 5432
+}
+
+variable "db_name" {
+  description = "Name of the initial database."
+  type        = string
+  default     = "appdb"
+}
+
+variable "master_username" {
+  description = "Master username. The password is generated and stored in AWS Secrets Manager by RDS — it is never held in Terraform state."
+  type        = string
+  default     = "appadmin"
+}
+
+# ── Storage ──────────────────────────────────────────────────────────────────
+
+variable "allocated_storage" {
+  description = "Initial storage in GiB."
+  type        = number
+  default     = 20
+}
+
+variable "max_allocated_storage" {
+  description = "Ceiling for storage autoscaling in GiB. Set equal to allocated_storage to disable it."
+  type        = number
+  default     = 100
+}
+
+# ── Availability & backups ───────────────────────────────────────────────────
+
+variable "multi_az" {
+  description = "Run a standby in a second AZ for automatic failover. Turn this on for production."
+  type        = bool
+  default     = false
+}
+
+variable "backup_retention_period" {
+  description = "Days of automated backups to retain. Zero disables backups and point-in-time recovery."
+  type        = number
+  default     = 7
+
+  validation {
+    condition     = var.backup_retention_period >= 1 && var.backup_retention_period <= 35
+    error_message = "backup_retention_period must be between 1 and 35 — zero would disable point-in-time recovery."
+  }
+}
+
+variable "backup_window" {
+  description = "Daily UTC window for automated backups."
+  type        = string
+  default     = "03:00-04:00"
+}
+
+variable "maintenance_window" {
+  description = "Weekly UTC window for maintenance. Must not overlap backup_window."
+  type        = string
+  default     = "Mon:04:00-Mon:05:00"
+}
+
+variable "deletion_protection" {
+  description = "Block accidental deletion of the database."
+  type        = bool
+  default     = false
+}
+
+variable "skip_final_snapshot" {
+  description = "Skip the final snapshot on destroy. Must be false for production."
+  type        = bool
+  default     = true
+}
+
+# ── Observability ────────────────────────────────────────────────────────────
+
+variable "performance_insights_enabled" {
+  description = "Enable Performance Insights. Not supported on every instance class."
+  type        = bool
+  default     = false
+}
+
+variable "monitoring_interval" {
+  description = "Enhanced monitoring interval in seconds (0, 1, 5, 10, 15, 30, 60). Zero disables it and skips creating the monitoring role."
+  type        = number
+  default     = 0
+
+  validation {
+    condition     = contains([0, 1, 5, 10, 15, 30, 60], var.monitoring_interval)
+    error_message = "monitoring_interval must be one of: 0, 1, 5, 10, 15, 30, 60."
+  }
 }

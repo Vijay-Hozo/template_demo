@@ -1,69 +1,54 @@
-output "environment_names" {
-  description = "Environments that were created."
-  value       = sort(keys(local.environments))
+output "db_instance_identifier" {
+  description = "RDS instance identifier."
+  value       = aws_db_instance.postgres.identifier
 }
 
-output "project_ids" {
-  description = "Project ID per environment — what gcloud and Terraform providers need."
-  value       = { for name, p in google_project.environment : name => p.project_id }
+output "db_endpoint" {
+  description = "Connection endpoint in host:port form."
+  value       = aws_db_instance.postgres.endpoint
 }
 
-output "project_numbers" {
-  description = "Project number per environment — what IAM bindings and budget filters need."
-  value       = { for name, p in google_project.environment : name => p.number }
+output "db_address" {
+  description = "Hostname of the database."
+  value       = aws_db_instance.postgres.address
 }
 
-output "project_names" {
-  description = "Display name per environment."
-  value       = { for name, p in google_project.environment : name => p.name }
+output "db_port" {
+  description = "Port the database listens on."
+  value       = aws_db_instance.postgres.port
 }
 
-output "network_ids" {
-  description = "VPC network ID per environment."
-  value       = { for name, n in google_compute_network.environment : name => n.id }
+output "db_name" {
+  description = "Name of the initial database."
+  value       = aws_db_instance.postgres.db_name
 }
 
-output "subnet_ids" {
-  description = "Subnet ID per environment."
-  value       = { for name, s in google_compute_subnetwork.environment : name => s.id }
+output "master_username" {
+  description = "Master username."
+  value       = aws_db_instance.postgres.username
 }
 
-output "subnet_cidrs" {
-  description = "Subnet range per environment. Distinct by design, so they can be peered to a hub."
-  value       = { for name, env in local.environments : name => env.subnet_cidr }
+output "master_user_secret_arn" {
+  description = "ARN of the Secrets Manager secret RDS manages the master credentials in. Read the password from here."
+  value       = aws_db_instance.postgres.master_user_secret[0].secret_arn
 }
 
-output "regions" {
-  description = "Region each environment's subnet was created in."
-  value       = { for name, s in google_compute_subnetwork.environment : name => s.region }
+output "client_security_group_id" {
+  description = "Attach this security group to anything that needs to reach the database."
+  value       = aws_security_group.client.id
 }
 
-output "enabled_apis" {
-  description = "APIs enabled per environment."
-  value = {
-    for env_name, _ in local.environments : env_name => sort([
-      for key, api in local.project_apis : api.api if api.environment == env_name
-    ])
-  }
+output "database_security_group_id" {
+  description = "ID of the database's own security group."
+  value       = aws_security_group.database.id
 }
 
-output "production_environments" {
-  description = "Environments flagged is_production — these get deletion_policy PREVENT."
-  value       = sort(local.production_environments)
+output "vpc_id" {
+  description = "ID of the VPC."
+  value       = aws_vpc.main.id
 }
 
-output "protected_projects" {
-  description = "Projects `terraform destroy` cannot delete until their deletion_policy is changed."
-  value = sort([
-    for name, p in google_project.environment : p.project_id
-    if p.deletion_policy == "PREVENT"
-  ])
-}
-
-output "budgets" {
-  description = "Monthly budget per environment that has one."
-  value = {
-    for name, env in local.environments : name => env.monthly_budget
-    if env.monthly_budget != null
-  }
+output "db_subnet_group_name" {
+  description = "Name of the DB subnet group."
+  value       = aws_db_subnet_group.main.name
 }

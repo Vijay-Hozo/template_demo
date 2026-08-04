@@ -1,0 +1,27 @@
+# Production overrides. Apply with:
+#   terraform apply -var-file=environments/prod.tfvars
+
+project_name = "synfra-app"
+environment  = "prod"
+aws_region   = "us-east-1"
+
+vpc_cidr          = "10.10.0.0/16"
+data_subnet_cidrs = ["10.10.20.0/24", "10.10.21.0/24", "10.10.22.0/24"]
+
+instance_class        = "db.m6g.large"
+allocated_storage     = 100
+max_allocated_storage = 1000
+
+multi_az                = true
+backup_retention_period = 30
+deletion_protection     = true
+skip_final_snapshot     = false
+
+performance_insights_enabled = true
+monitoring_interval          = 60
+
+tags = {
+  Owner      = "platform-team"
+  CostCenter = "engineering"
+  Compliance = "pci"
+}
