@@ -2,17 +2,22 @@ terraform {
   required_version = ">= 1.5.0"
 
   required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = "~> 5.0"
+    google = {
+      source  = "hashicorp/google"
+      version = "~> 6.0"
+    }
+    random = {
+      source  = "hashicorp/random"
+      version = "~> 3.7"
     }
   }
 
   # Remote state is environment-specific. Configure it with a partial backend:
   #   terraform init -backend-config=environments/dev.backend.hcl
-  # backend "s3" {}
+  # backend "gcs" {}
 }
 
-provider "aws" {
-  region = var.aws_region
+provider "google" {
+  project = var.project_id
+  region  = var.region
 }
