@@ -1,111 +1,103 @@
-# RDS for PostgreSQL
+# Cloud Storage Bucket
 
-A private PostgreSQL instance in its own VPC, with encrypted storage, automated
-backups, and a service-managed master password.
-
-```
-   ┌──────────────────────────────────────────┐
-   │ VPC 10.0.0.0/16 — no IGW, no NAT         │
-   │                                          │
-   │  ┌─────────────┐      ┌─────────────┐    │
-   │  │ data subnet │      │ data subnet │    │
-   │  │    AZ-a     │      │    AZ-b     │    │
-   │  └──────┬──────┘      └──────┬──────┘    │
-   │         └────────┬───────────┘           │
-   │              ┌───▼────┐                  │
-   │              │  RDS   │  :5432           │
-   │              │postgres│  encrypted, gp3  │
-   │              └───▲────┘                  │
-   │                  │ sg-to-sg              │
-   │           ┌──────┴───────┐               │
-   │           │ client SG    │  ← attach to  │
-   │           └──────────────┘    your app   │
-   └──────────────────────────────────────────┘
-```
+A private, versioned GCS bucket with uniform IAM access, public access
+prevention, and lifecycle rules that keep versioning from growing without bound.
 
 ## What it creates
 
-- **VPC** (`vpc.tf`) with two private subnets in different AZs — RDS requires a
-  subnet group spanning at least two, even for a single-AZ instance. **No
-  internet gateway and no NAT gateway**, because nothing here needs the internet.
-- **DB subnet group** across those subnets.
-- **Two security groups**: one on the database, and a `client` group you attach
-  to whatever needs access.
-- **Parameter group** with `rds.force_ssl = 1` and slow-query logging.
-- **RDS instance** with encrypted gp3 storage, storage autoscaling, automated
-  backups, and CloudWatch log export.
-- **Enhanced monitoring role**, only when `monitoring_interval > 0`.
+| Resource | Purpose |
+|---|---|
+| `google_storage_bucket` | The bucket, with uniform access and public access prevention |
+| `google_storage_bucket_iam_member` | Reader / writer grants (additive) |
+| `google_kms_key_ring` + `crypto_key` | CMEK encryption (optional) |
+| `google_kms_crypto_key_iam_member` | Lets the storage service agent use the key |
 
-## How access works
+## Security posture
 
-Access is granted by **security group membership**, not by CIDR:
+Three settings here matter more than the rest:
 
-```hcl
-# In your application's Terraform:
-vpc_security_group_ids = [module.database.client_security_group_id]
-```
+1. **`uniform_bucket_level_access = true`.** This disables per-object ACLs so IAM
+   is the *only* access mechanism. It is the most important line in the file: with
+   ACLs enabled, an individual object can be made public and no bucket-level
+   policy will stop it.
+2. **`public_access_prevention = "enforced"`.** Blocks making the bucket public at
+   all, even by someone who otherwise has permission to try.
+3. **IAM bindings use `_member`, not `_binding`.** An authoritative
+   `google_storage_bucket_iam_binding` would remove every binding not listed in
+   Terraform — including ones Google adds itself — which is a well-known way to
+   break a bucket. `_member` adds without clobbering.
 
-Anything in the `client` group can reach port 5432; nothing else can. This stays
-correct as instances come and go, with no CIDR list to maintain.
+## Versioning vs retention — pick one
 
-## The password
+GCS does **not** allow object versioning and a retention policy on the same
+bucket. A `check` block enforces this at plan time rather than letting the apply
+fail:
 
-There is **no password variable and no password in state**.
-`manage_master_user_password = true` hands generation and rotation to RDS, which
-stores it in AWS Secrets Manager. Retrieve it with:
+| | Use when |
+|---|---|
+| `versioning_enabled = true` | You want to recover overwritten or deleted objects |
+| `retention_period_days > 0` | You need WORM compliance — nothing can be deleted until it ages out |
 
-```bash
-aws secretsmanager get-secret-value \
-  --secret-id "$(terraform output -raw master_user_secret_arn)" \
-  --query SecretString --output text
-```
+**`retention_policy_locked = true` is irreversible.** Once locked, the period can
+never be shortened and the bucket cannot be deleted until every object inside it
+has aged past it. That is the point of a lock, but there is no undo.
 
 ## Getting started
 
 ```bash
+gcloud services enable storage.googleapis.com
+# only if use_cmek = true:
+gcloud services enable cloudkms.googleapis.com
+
 cd terraform
-cp terraform.tfvars.example terraform.tfvars   # then edit
+cp terraform.tfvars.example terraform.tfvars   # then edit project_id
 terraform init
 terraform validate
 terraform plan
 terraform apply
 ```
 
-`terraform validate` needs no AWS credentials. Expect `apply` to take 5-10
-minutes — RDS provisioning is slow.
+`project_id` is the only input with no default.
+
+## Notes
+
+- **`location` cannot be changed after creation.** Moving data between a region
+  and a multi-region means creating a new bucket and copying. Decide before the
+  first apply — a multi-region (`US`) costs more but survives a regional outage.
+- **Class transitions are off by default.** Nearline bills a **30-day minimum**
+  storage duration and Coldline a **90-day** one, plus per-GB retrieval fees. Tier
+  data that is genuinely cold; tiering hot data costs *more* than leaving it in
+  Standard. The variable validations enforce those minimums.
+- **Versioning grows without bound** unless something expires old versions. The
+  lifecycle rule combines `age` with `num_newer_versions`, so at least
+  `keep_newer_versions` recent versions always survive regardless of age.
+- **`force_destroy = false`** means `terraform destroy` fails on a bucket that
+  still holds objects. Deliberate; flip it only for throwaway environments.
+- **CMEK requires the storage service agent to have key access** before the bucket
+  can be created — `google_kms_crypto_key_iam_member.storage_agent` plus a
+  `depends_on` handles the ordering. Without it, bucket creation fails with a
+  confusing permission error.
+- **KMS key rings can never be deleted**, and destroying a crypto key makes every
+  object encrypted with it permanently unreadable. Hence `prevent_destroy` on the
+  key.
+- `access_log_bucket` must be a *different* bucket, or logging writes recurse.
 
 ## Before production
 
 | Setting | Change to | Why |
 |---|---|---|
-| `multi_az` | `true` | Automatic failover to a standby |
-| `deletion_protection` | `true` | Prevents accidental teardown |
-| `skip_final_snapshot` | `false` | Keeps a recovery point on destroy |
-| `backup_retention_period` | `30` | Longer point-in-time recovery window |
-| `performance_insights_enabled` | `true` | Query-level diagnostics |
-| `monitoring_interval` | `60` | OS-level metrics |
-| Remote state | Uncomment `backend "s3"` in `providers.tf` | Team-safe state with locking |
-
-`environments/prod.tfvars.example` already reflects these.
-
-## Notes
-
-- **`parameter_group_family` must match the major version** of
-  `engine_version` — `16.4` goes with `postgres16`. A mismatch fails at apply.
-- **`backup_retention_period` cannot be 0** here; the variable validates for
-  1-35. Zero silently disables point-in-time recovery.
-- `backup_window` and `maintenance_window` must not overlap.
-- `apply_immediately = false`, so disruptive changes wait for the maintenance
-  window instead of restarting the instance mid-afternoon.
-- `db.t4g.micro` does not support Performance Insights. Move to `db.t4g.small`
-  or larger before enabling it.
-- Because there is no NAT gateway, the instance cannot reach the internet — this
-  is correct for a database, but means features needing egress (e.g. some
-  extensions) will not work without adding one.
+| `location` | `NAM4` or `US` | Dual/multi-region survives a regional outage |
+| `use_cmek` | `true` | Independent audit trail and revocable access |
+| `access_log_bucket` | a dedicated log bucket | Audit trail of every request |
+| `retention_policy_locked` | `true` (WORM buckets only) | Compliance — **irreversible** |
+| Remote state | Uncomment `backend "gcs"` in `providers.tf` | Team-safe state with locking |
 
 ## Cost
 
-At defaults in `us-east-1`: `db.t4g.micro` single-AZ is ~$12/mo, 20 GiB gp3
-storage ~$2.30/mo, backups free up to the size of the instance. `multi_az = true`
-roughly doubles the compute cost. There is no NAT gateway, which is what keeps
-this template cheap compared with the 3-tier one.
+At defaults: Standard multi-region storage is ~$0.026/GB/month, Standard regional
+~$0.020/GB/month; Class A operations ~$0.005 per 1,000. An empty bucket is free.
+A CMEK key adds ~$1/month plus $0.03 per 10,000 operations.
+
+**Versioning bills retained versions at the full rate** — a 90-day window on a
+high-churn bucket can quietly multiply your storage bill, which is exactly what
+the noncurrent-version lifecycle rule is there to prevent.

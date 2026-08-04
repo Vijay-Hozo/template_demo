@@ -1,29 +1,58 @@
 # Copy to terraform.tfvars and adjust. terraform.tfvars is gitignored and is
 # excluded from VCS pushes, so it never lands in a pull request.
-#
-# Note there is no password here — RDS generates and rotates it into AWS Secrets
-# Manager. Read it from the master_user_secret_arn output.
+
+# Required. Find it with: gcloud config get-value project
+project_id = "my-gcp-project-id"
 
 project_name = "synfra-app"
 environment  = "dev"
-aws_region   = "us-east-1"
+region       = "us-central1"
 
-vpc_cidr          = "10.0.0.0/16"
-data_subnet_cidrs = ["10.0.20.0/24", "10.0.21.0/24"]
+# ── Bucket ───────────────────────────────────────────────────────────────────
+# Leave null to generate one. GCS bucket names share a single global namespace
+# across all of Google Cloud, so a fixed name may already be taken.
+bucket_name = null
 
-engine_version         = "16.4"
-parameter_group_family = "postgres16"
-instance_class         = "db.t4g.micro"
-db_name                = "appdb"
-master_username        = "appadmin"
+# A region (us-central1), dual-region (NAM4) or multi-region (US).
+# CANNOT be changed after creation.
+location      = "US"
+storage_class = "STANDARD"
 
-allocated_storage     = 20
-max_allocated_storage = 100
+force_destroy = false
 
-multi_az                = false
-backup_retention_period = 7
+# ── Access control ───────────────────────────────────────────────────────────
+public_access_prevention = "enforced"
 
-tags = {
-  Owner      = "platform-team"
-  CostCenter = "engineering"
+reader_members = []
+writer_members = []
+# writer_members = ["serviceAccount:app@my-project.iam.gserviceaccount.com"]
+
+# ── Data protection ──────────────────────────────────────────────────────────
+# Versioning and a retention policy are mutually exclusive in GCS.
+versioning_enabled = true
+
+retention_period_days   = 0
+retention_policy_locked = false
+
+access_log_bucket = null
+
+# ── Encryption ───────────────────────────────────────────────────────────────
+# Google-managed keys are free and always on. CMEK adds ~$1/month per key plus
+# an audit trail and revocable access.
+use_cmek            = false
+kms_rotation_period = "7776000s" # 90 days
+
+# ── Lifecycle ────────────────────────────────────────────────────────────────
+# Off by default: Nearline/Coldline have minimum storage durations and retrieval
+# fees, so tiering hot data costs more, not less.
+enable_class_transitions = false
+nearline_after_days      = 30
+coldline_after_days      = 90
+
+noncurrent_version_expiry_days = 90
+keep_newer_versions            = 3
+
+labels = {
+  owner       = "platform-team"
+  cost-center = "engineering"
 }

@@ -1,54 +1,44 @@
-output "db_instance_identifier" {
-  description = "RDS instance identifier."
-  value       = aws_db_instance.postgres.identifier
+output "bucket_name" {
+  description = "Name of the bucket."
+  value       = google_storage_bucket.main.name
 }
 
-output "db_endpoint" {
-  description = "Connection endpoint in host:port form."
-  value       = aws_db_instance.postgres.endpoint
+output "bucket_url" {
+  description = "gs:// URL of the bucket."
+  value       = google_storage_bucket.main.url
 }
 
-output "db_address" {
-  description = "Hostname of the database."
-  value       = aws_db_instance.postgres.address
+output "bucket_self_link" {
+  description = "Self link of the bucket."
+  value       = google_storage_bucket.main.self_link
 }
 
-output "db_port" {
-  description = "Port the database listens on."
-  value       = aws_db_instance.postgres.port
+output "location" {
+  description = "Where the bucket lives. Cannot be changed after creation."
+  value       = google_storage_bucket.main.location
 }
 
-output "db_name" {
-  description = "Name of the initial database."
-  value       = aws_db_instance.postgres.db_name
+output "storage_class" {
+  description = "Default storage class for new objects."
+  value       = google_storage_bucket.main.storage_class
 }
 
-output "master_username" {
-  description = "Master username."
-  value       = aws_db_instance.postgres.username
+output "versioning_enabled" {
+  description = "Whether object versioning is active."
+  value       = google_storage_bucket.main.versioning[0].enabled
 }
 
-output "master_user_secret_arn" {
-  description = "ARN of the Secrets Manager secret RDS manages the master credentials in. Read the password from here."
-  value       = aws_db_instance.postgres.master_user_secret[0].secret_arn
+output "kms_key_id" {
+  description = "CMEK key protecting the bucket, or null when using Google-managed keys."
+  value       = var.use_cmek ? google_kms_crypto_key.bucket[0].id : null
 }
 
-output "client_security_group_id" {
-  description = "Attach this security group to anything that needs to reach the database."
-  value       = aws_security_group.client.id
+output "retention_period_days" {
+  description = "WORM retention in days, or 0 when no retention policy is set."
+  value       = var.retention_period_days
 }
 
-output "database_security_group_id" {
-  description = "ID of the database's own security group."
-  value       = aws_security_group.database.id
-}
-
-output "vpc_id" {
-  description = "ID of the VPC."
-  value       = aws_vpc.main.id
-}
-
-output "db_subnet_group_name" {
-  description = "Name of the DB subnet group."
-  value       = aws_db_subnet_group.main.name
+output "gsutil_upload_example" {
+  description = "Copy a file into the bucket."
+  value       = "gcloud storage cp ./example.txt gs://${google_storage_bucket.main.name}/"
 }
