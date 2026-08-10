@@ -1,103 +1,85 @@
-# Cloud Storage Bucket
+# EC2 Instance
 
-A private, versioned GCS bucket with uniform IAM access, public access
-prevention, and lifecycle rules that keep versioning from growing without bound.
+A single EC2 instance in its own VPC, on a public subnet, behind a security
+group — the smallest useful starting point for a Linux workload on AWS.
+
+```
+              Internet
+                 │
+         ┌───────▼────────┐
+         │      IGW       │
+         └───────┬────────┘
+                 │
+   public subnet │  10.0.1.0/24
+         ┌───────▼────────┐
+         │  EC2 instance  │  t3.micro, encrypted gp3 root
+         │  + SG + SSM    │
+         └────────────────┘
+```
 
 ## What it creates
 
-| Resource | Purpose |
-|---|---|
-| `google_storage_bucket` | The bucket, with uniform access and public access prevention |
-| `google_storage_bucket_iam_member` | Reader / writer grants (additive) |
-| `google_kms_key_ring` + `crypto_key` | CMEK encryption (optional) |
-| `google_kms_crypto_key_iam_member` | Lets the storage service agent use the key |
+- **VPC** (`vpc.tf`) with DNS support, one public subnet in the first available
+  AZ, an internet gateway and a route table.
+- **Instance** (`ec2_instance.tf`) running the latest Amazon Linux 2023, resolved
+  via a `data "aws_ami"` lookup so changing region needs no other edit.
+- **Security group** allowing inbound on `var.app_port` from
+  `var.ingress_cidr`, and unrestricted egress.
+- **Instance profile** with `AmazonSSMManagedInstanceCore`.
 
 ## Security posture
 
-Three settings here matter more than the rest:
-
-1. **`uniform_bucket_level_access = true`.** This disables per-object ACLs so IAM
-   is the *only* access mechanism. It is the most important line in the file: with
-   ACLs enabled, an individual object can be made public and no bucket-level
-   policy will stop it.
-2. **`public_access_prevention = "enforced"`.** Blocks making the bucket public at
-   all, even by someone who otherwise has permission to try.
-3. **IAM bindings use `_member`, not `_binding`.** An authoritative
-   `google_storage_bucket_iam_binding` would remove every binding not listed in
-   Terraform — including ones Google adds itself — which is a well-known way to
-   break a bucket. `_member` adds without clobbering.
-
-## Versioning vs retention — pick one
-
-GCS does **not** allow object versioning and a retention policy on the same
-bucket. A `check` block enforces this at plan time rather than letting the apply
-fail:
-
-| | Use when |
-|---|---|
-| `versioning_enabled = true` | You want to recover overwritten or deleted objects |
-| `retention_period_days > 0` | You need WORM compliance — nothing can be deleted until it ages out |
-
-**`retention_policy_locked = true` is irreversible.** Once locked, the period can
-never be shortened and the bucket cannot be deleted until every object inside it
-has aged past it. That is the point of a lock, but there is no undo.
+- **No SSH.** There is no key pair and no port 22 rule. Shell access is via
+  Session Manager, which needs no inbound rule at all and logs every session to
+  CloudTrail:
+  ```bash
+  aws ssm start-session --target <instance-id>
+  ```
+- **IMDSv2 required** (`http_tokens = "required"`), which closes the
+  SSRF-to-credential-theft path IMDSv1 leaves open.
+- **Encrypted root volume** (gp3, `encrypted = true`).
+- `var.ingress_cidr` defaults to `0.0.0.0/0` so the template works out of the
+  box. **Narrow it.**
 
 ## Getting started
 
 ```bash
-gcloud services enable storage.googleapis.com
-# only if use_cmek = true:
-gcloud services enable cloudkms.googleapis.com
-
 cd terraform
-cp terraform.tfvars.example terraform.tfvars   # then edit project_id
+cp terraform.tfvars.example terraform.tfvars   # then edit
 terraform init
 terraform validate
 terraform plan
 terraform apply
 ```
 
-`project_id` is the only input with no default.
-
-## Notes
-
-- **`location` cannot be changed after creation.** Moving data between a region
-  and a multi-region means creating a new bucket and copying. Decide before the
-  first apply — a multi-region (`US`) costs more but survives a regional outage.
-- **Class transitions are off by default.** Nearline bills a **30-day minimum**
-  storage duration and Coldline a **90-day** one, plus per-GB retrieval fees. Tier
-  data that is genuinely cold; tiering hot data costs *more* than leaving it in
-  Standard. The variable validations enforce those minimums.
-- **Versioning grows without bound** unless something expires old versions. The
-  lifecycle rule combines `age` with `num_newer_versions`, so at least
-  `keep_newer_versions` recent versions always survive regardless of age.
-- **`force_destroy = false`** means `terraform destroy` fails on a bucket that
-  still holds objects. Deliberate; flip it only for throwaway environments.
-- **CMEK requires the storage service agent to have key access** before the bucket
-  can be created — `google_kms_crypto_key_iam_member.storage_agent` plus a
-  `depends_on` handles the ordering. Without it, bucket creation fails with a
-  confusing permission error.
-- **KMS key rings can never be deleted**, and destroying a crypto key makes every
-  object encrypted with it permanently unreadable. Hence `prevent_destroy` on the
-  key.
-- `access_log_bucket` must be a *different* bucket, or logging writes recurse.
+`terraform validate` needs no AWS credentials, so run it first.
 
 ## Before production
 
 | Setting | Change to | Why |
 |---|---|---|
-| `location` | `NAM4` or `US` | Dual/multi-region survives a regional outage |
-| `use_cmek` | `true` | Independent audit trail and revocable access |
-| `access_log_bucket` | a dedicated log bucket | Audit trail of every request |
-| `retention_policy_locked` | `true` (WORM buckets only) | Compliance — **irreversible** |
-| Remote state | Uncomment `backend "gcs"` in `providers.tf` | Team-safe state with locking |
+| `ingress_cidr` | your own range | The default is the entire internet |
+| `assign_public_ip` | `false` | Put a load balancer in front instead |
+| Remote state | Uncomment `backend "s3"` in `providers.tf` | Team-safe state with locking |
+| TLS | Terminate HTTPS at a load balancer or on the instance | Port 80 alone is not enough |
+
+A single instance is a single point of failure. Once you need availability, this
+template's natural next step is an Auto Scaling group behind a load
+balancer — see the **3-Tier App on AWS** template.
+
+## Notes
+
+- `user_data` installs nginx as a placeholder so the port answers on a fresh
+  apply. Replace it with your real bootstrap.
+- `user_data_replace_on_change` is `false`, so editing `user_data` will **not**
+  rebuild the instance. Set it to `true` if you want changes to take effect
+  automatically.
+- The subnet lands in `data.aws_availability_zones.available.names[0]`. Pin
+  `availability_zone` explicitly if you need a specific one.
 
 ## Cost
 
-At defaults: Standard multi-region storage is ~$0.026/GB/month, Standard regional
-~$0.020/GB/month; Class A operations ~$0.005 per 1,000. An empty bucket is free.
-A CMEK key adds ~$1/month plus $0.03 per 10,000 operations.
-
-**Versioning bills retained versions at the full rate** — a 90-day window on a
-high-churn bucket can quietly multiply your storage bill, which is exactly what
-the noncurrent-version lifecycle rule is there to prevent.
+Roughly, in `us-east-1` at defaults: one `t3.micro` (~$8/mo, or free under the
+AWS free tier) plus a 20 GiB gp3 volume (~$1.60/mo). The VPC, subnet, internet
+gateway and security group are free. There is no NAT gateway, which is what keeps
+this template cheap.

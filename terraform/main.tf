@@ -1,43 +1,38 @@
 /**
- * Data sources and locals only. Resources live in bucket.tf and kms.tf.
+ * Data sources and locals only. Resources live in vpc.tf and ec2_instance.tf.
  */
 
-data "google_project" "current" {
-  project_id = var.project_id
+data "aws_availability_zones" "available" {
+  state = "available"
 }
 
-# Bucket names share one global namespace across all of GCP, so derive a suffix
-# rather than asking the user to find one that isn't taken.
-resource "random_id" "suffix" {
-  byte_length = 4
+# Latest Amazon Linux 2023, resolved at plan time rather than pinned to a
+# region-specific AMI id that breaks the moment the region changes.
+data "aws_ami" "amazon_linux" {
+  most_recent = true
+  owners      = ["amazon"]
+
+  filter {
+    name   = "name"
+    values = ["al2023-ami-2023.*-x86_64"]
+  }
+
+  filter {
+    name   = "virtualization-type"
+    values = ["hvm"]
+  }
 }
 
 locals {
   name_prefix = "${var.project_name}-${var.environment}"
 
-  bucket_name = coalesce(
-    var.bucket_name,
-    "${local.name_prefix}-${random_id.suffix.hex}",
-  )
-
-  common_labels = merge(
+  common_tags = merge(
     {
-      project     = var.project_name
-      environment = var.environment
-      managed_by  = "terraform"
-      template    = "gcp-gcs-bucket"
+      Project     = var.project_name
+      Environment = var.environment
+      ManagedBy   = "Terraform"
+      Template    = "aws-ec2"
     },
-    var.labels,
+    var.tags,
   )
-
-  # The Cloud Storage service agent, which needs permission to use the CMEK key.
-  storage_service_agent = "serviceAccount:service-${data.google_project.current.number}@gs-project-accounts.iam.gserviceaccount.com"
-}
-
-# Retention policy and versioning are mutually exclusive in GCS.
-check "retention_and_versioning_exclusive" {
-  assert {
-    condition     = !(var.retention_period_days > 0 && var.versioning_enabled)
-    error_message = "GCS does not allow a retention policy and object versioning on the same bucket. Choose one."
-  }
 }

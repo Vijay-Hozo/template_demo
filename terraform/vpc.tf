@@ -1,7 +1,6 @@
 /**
- * A VPC with two private subnets for the database. No internet gateway and no
- * NAT: nothing here needs to reach the internet, and the database must not be
- * reachable from it.
+ * A minimal VPC with one public subnet — enough to host a single instance and
+ * reach the internet.
  */
 
 resource "aws_vpc" "main" {
@@ -12,49 +11,36 @@ resource "aws_vpc" "main" {
   tags = merge(local.common_tags, { Name = "${local.name_prefix}-vpc" })
 }
 
-resource "aws_subnet" "data" {
-  count = length(var.data_subnet_cidrs)
+resource "aws_internet_gateway" "main" {
+  vpc_id = aws_vpc.main.id
 
-  vpc_id            = aws_vpc.main.id
-  cidr_block        = var.data_subnet_cidrs[count.index]
-  availability_zone = local.availability_zones[count.index]
+  tags = merge(local.common_tags, { Name = "${local.name_prefix}-igw" })
+}
+
+resource "aws_subnet" "public" {
+  vpc_id                  = aws_vpc.main.id
+  cidr_block              = var.public_subnet_cidr
+  availability_zone       = data.aws_availability_zones.available.names[0]
+  map_public_ip_on_launch = var.assign_public_ip
 
   tags = merge(local.common_tags, {
-    Name = "${local.name_prefix}-data-${count.index + 1}"
-    Tier = "data"
+    Name = "${local.name_prefix}-public"
+    Tier = "public"
   })
 }
 
-resource "aws_db_subnet_group" "main" {
-  name       = "${local.name_prefix}-db-subnets"
-  subnet_ids = aws_subnet.data[*].id
+resource "aws_route_table" "public" {
+  vpc_id = aws_vpc.main.id
 
-  tags = merge(local.common_tags, { Name = "${local.name_prefix}-db-subnets" })
-}
-
-# ── Client access ────────────────────────────────────────────────────────────
-
-# Attach this to whatever needs to reach the database — an app tier, a bastion,
-# a Lambda. Membership in this group is what grants access, rather than a CIDR
-# that has to be kept in sync.
-resource "aws_security_group" "client" {
-  name_prefix = "${local.name_prefix}-db-client-"
-  description = "Attach to workloads that need to reach the database"
-  vpc_id      = aws_vpc.main.id
-
-  lifecycle {
-    create_before_destroy = true
+  route {
+    cidr_block = "0.0.0.0/0"
+    gateway_id = aws_internet_gateway.main.id
   }
 
-  tags = merge(local.common_tags, { Name = "${local.name_prefix}-db-client-sg" })
+  tags = merge(local.common_tags, { Name = "${local.name_prefix}-public-rt" })
 }
 
-resource "aws_vpc_security_group_egress_rule" "client_to_database" {
-  security_group_id = aws_security_group.client.id
-  description       = "PostgreSQL to the database"
-
-  referenced_security_group_id = aws_security_group.database.id
-  ip_protocol                  = "tcp"
-  from_port                    = var.db_port
-  to_port                      = var.db_port
+resource "aws_route_table_association" "public" {
+  subnet_id      = aws_subnet.public.id
+  route_table_id = aws_route_table.public.id
 }
