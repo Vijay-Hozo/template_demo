@@ -1,18 +1,11 @@
-# ── Project & naming ─────────────────────────────────────────────────────────
-
-variable "project_id" {
-  description = "GCP project to create the bucket in."
-  type        = string
-}
-
 variable "project_name" {
-  description = "Short name used to prefix every resource."
+  description = "Short project name used to prefix every resource."
   type        = string
   default     = "synfra-app"
 
   validation {
-    condition     = can(regex("^[a-z][a-z0-9-]{1,18}$", var.project_name))
-    error_message = "project_name must be 2-19 characters, start with a lowercase letter, and contain only lowercase letters, digits or hyphens."
+    condition     = can(regex("^[a-z0-9][a-z0-9-]{1,18}$", var.project_name))
+    error_message = "project_name must be 2-19 characters of lowercase letters, digits or hyphens, and start with a letter or digit."
   }
 }
 
@@ -27,159 +20,83 @@ variable "environment" {
   }
 }
 
-variable "region" {
-  description = "Default provider region. The bucket's own placement is var.location."
+variable "aws_region" {
+  description = "AWS region to deploy into."
   type        = string
-  default     = "us-central1"
+  default     = "us-east-1"
 }
 
-variable "labels" {
-  description = "Extra labels merged onto every resource."
+variable "tags" {
+  description = "Extra tags merged onto every resource."
   type        = map(string)
   default     = {}
 }
 
-# ── Bucket ───────────────────────────────────────────────────────────────────
+# ── Network ──────────────────────────────────────────────────────────────────
 
-variable "bucket_name" {
-  description = "Exact bucket name. Leave null to generate one — GCS bucket names share a single global namespace across all of Google Cloud."
+variable "vpc_cidr" {
+  description = "CIDR block for the VPC."
   type        = string
-  default     = null
+  default     = "10.0.0.0/16"
 
   validation {
-    condition = var.bucket_name == null || can(
-      regex("^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$", var.bucket_name)
-    )
-    error_message = "bucket_name must be 3-63 characters of lowercase letters, digits, hyphens, underscores or dots."
+    condition     = can(cidrhost(var.vpc_cidr, 0))
+    error_message = "vpc_cidr must be a valid IPv4 CIDR block."
   }
 }
 
-variable "location" {
-  description = "Bucket location: a region (us-central1), dual-region (NAM4) or multi-region (US). Cannot be changed after creation."
+variable "public_subnet_cidr" {
+  description = "CIDR block for the public subnet. Must sit inside vpc_cidr."
   type        = string
-  default     = "US"
+  default     = "10.0.1.0/24"
 }
 
-variable "storage_class" {
-  description = "Default storage class for new objects."
-  type        = string
-  default     = "STANDARD"
-
-  validation {
-    condition     = contains(["STANDARD", "NEARLINE", "COLDLINE", "ARCHIVE"], var.storage_class)
-    error_message = "storage_class must be STANDARD, NEARLINE, COLDLINE or ARCHIVE."
-  }
-}
-
-variable "force_destroy" {
-  description = "Allow `terraform destroy` to delete a bucket that still holds objects. Leave false for anything you care about."
-  type        = bool
-  default     = false
-}
-
-# ── Access control ───────────────────────────────────────────────────────────
-
-variable "public_access_prevention" {
-  description = "'enforced' blocks making the bucket public at all; 'inherited' defers to the org policy. Keep enforced unless you are deliberately serving public content."
-  type        = string
-  default     = "enforced"
-
-  validation {
-    condition     = contains(["enforced", "inherited"], var.public_access_prevention)
-    error_message = "public_access_prevention must be 'enforced' or 'inherited'."
-  }
-}
-
-variable "reader_members" {
-  description = "Principals granted read access, e.g. [\"serviceAccount:app@project.iam.gserviceaccount.com\"]."
-  type        = list(string)
-  default     = []
-}
-
-variable "writer_members" {
-  description = "Principals granted read and write access."
-  type        = list(string)
-  default     = []
-}
-
-# ── Data protection ──────────────────────────────────────────────────────────
-
-variable "versioning_enabled" {
-  description = "Keep previous versions of every object. Mutually exclusive with a retention policy."
+variable "assign_public_ip" {
+  description = "Give the instance a public IP. Turn off once you front it with a load balancer."
   type        = bool
   default     = true
 }
 
-variable "retention_period_days" {
-  description = "WORM retention in days — objects cannot be deleted or overwritten until it elapses. Zero disables it. Mutually exclusive with versioning_enabled."
-  type        = number
-  default     = 0
-}
-
-variable "retention_policy_locked" {
-  description = "Lock the retention policy. IRREVERSIBLE — the period can then never be shortened and the bucket cannot be deleted until every object ages out."
-  type        = bool
-  default     = false
-}
-
-variable "access_log_bucket" {
-  description = "Existing bucket to write access logs into. Null disables logging. Must not be this bucket."
+variable "ingress_cidr" {
+  description = "CIDR allowed to reach the instance. Narrow this to your own range — the default is the whole internet."
   type        = string
-  default     = null
+  default     = "0.0.0.0/0"
 }
 
-# ── Encryption ───────────────────────────────────────────────────────────────
-
-variable "use_cmek" {
-  description = "Encrypt with a customer-managed KMS key instead of Google-managed keys. Adds an audit trail and revocable access at ~$1/month per key."
-  type        = bool
-  default     = false
+variable "app_port" {
+  description = "Port the instance serves traffic on."
+  type        = number
+  default     = 80
 }
 
-variable "kms_rotation_period" {
-  description = "How often the key rotates, as a duration in seconds, e.g. 7776000s for 90 days. Minimum 86400s."
+# ── Instance ─────────────────────────────────────────────────────────────────
+
+variable "instance_type" {
+  description = "EC2 instance type."
   type        = string
-  default     = "7776000s"
+  default     = "t3.micro"
 }
 
-# ── Lifecycle ────────────────────────────────────────────────────────────────
+variable "root_volume_size" {
+  description = "Root EBS volume size in GiB."
+  type        = number
+  default     = 20
+}
 
-variable "enable_class_transitions" {
-  description = "Move current objects into cheaper storage classes as they age. Leave off for data read often — Nearline and Coldline have minimum storage durations and retrieval fees."
+variable "detailed_monitoring" {
+  description = "Enable 1-minute CloudWatch metrics instead of the default 5-minute interval. Costs extra."
   type        = bool
   default     = false
 }
 
-variable "nearline_after_days" {
-  description = "Days before an object moves to NEARLINE. Nearline has a 30-day minimum storage duration."
-  type        = number
-  default     = 30
-
-  validation {
-    condition     = var.nearline_after_days >= 30
-    error_message = "nearline_after_days should be at least 30 — Nearline bills a 30-day minimum, so moving sooner costs more."
-  }
-}
-
-variable "coldline_after_days" {
-  description = "Days before an object moves to COLDLINE. Coldline has a 90-day minimum storage duration."
-  type        = number
-  default     = 90
-
-  validation {
-    condition     = var.coldline_after_days >= 90
-    error_message = "coldline_after_days should be at least 90 — Coldline bills a 90-day minimum."
-  }
-}
-
-variable "noncurrent_version_expiry_days" {
-  description = "Days before a superseded version is deleted."
-  type        = number
-  default     = 90
-}
-
-variable "keep_newer_versions" {
-  description = "Always retain at least this many newer versions, regardless of age."
-  type        = number
-  default     = 3
+variable "user_data" {
+  description = "Cloud-init script run on first boot. Replace with your own bootstrap."
+  type        = string
+  default     = <<-EOT
+    #!/bin/bash
+    set -euo pipefail
+    dnf install -y nginx
+    echo "<h1>Hello from $(hostname)</h1>" > /usr/share/nginx/html/index.html
+    systemctl enable --now nginx
+  EOT
 }
