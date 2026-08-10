@@ -1,39 +1,49 @@
-output "instance_id" {
-  description = "ID of the EC2 instance."
-  value       = aws_instance.web.id
+output "application_url" {
+  description = "Public URL of the application, served by the Application Gateway."
+  value       = "http://${module.app_gateway.public_ip_address}"
 }
 
-output "instance_public_ip" {
-  description = "Public IP of the instance, or null when assign_public_ip is false."
-  value       = aws_instance.web.public_ip
+output "gateway_public_ip" {
+  description = "Public IP address of the Application Gateway."
+  value       = module.app_gateway.public_ip_address
 }
 
-output "instance_private_ip" {
-  description = "Private IP of the instance."
-  value       = aws_instance.web.private_ip
+output "resource_group_name" {
+  description = "Resource group holding every resource in this stack."
+  value       = azurerm_resource_group.main.name
 }
 
-output "instance_url" {
-  description = "URL the instance serves on, when it has a public address."
-  value       = var.assign_public_ip ? "http://${aws_instance.web.public_ip}:${var.app_port}" : null
+output "vnet_id" {
+  description = "ID of the virtual network."
+  value       = module.network.vnet_id
 }
 
-output "session_manager_command" {
-  description = "Open a shell on the instance without SSH."
-  value       = "aws ssm start-session --target ${aws_instance.web.id} --region ${var.aws_region}"
+output "app_subnet_id" {
+  description = "ID of the application tier subnet."
+  value       = module.network.app_subnet_id
 }
 
-output "vpc_id" {
-  description = "ID of the VPC."
-  value       = aws_vpc.main.id
+output "scale_set_id" {
+  description = "ID of the application tier virtual machine scale set."
+  value       = module.app_tier.scale_set_id
 }
 
-output "subnet_id" {
-  description = "ID of the public subnet."
-  value       = aws_subnet.public.id
+output "postgres_fqdn" {
+  description = "Private FQDN of the PostgreSQL server. Resolvable only from inside the virtual network."
+  value       = module.database.fqdn
 }
 
-output "security_group_id" {
-  description = "ID of the instance security group."
-  value       = aws_security_group.web.id
+output "postgres_database_name" {
+  description = "Name of the initial database."
+  value       = module.database.database_name
+}
+
+output "postgres_password_secret_id" {
+  description = "Key Vault secret ID holding the PostgreSQL admin password."
+  value       = module.database.password_secret_id
+}
+
+output "key_vault_name" {
+  description = "Name of the Key Vault holding the database credentials."
+  value       = module.database.key_vault_name
 }

@@ -1,26 +1,16 @@
 /**
- * Data sources and locals only. Resources live in vpc.tf and ec2_instance.tf.
+ * Data sources and locals only. Every resource is created through a module call
+ * in its own file: network.tf, app_gateway.tf, app_tier.tf, database.tf.
  */
 
-data "aws_availability_zones" "available" {
-  state = "available"
-}
+data "azurerm_client_config" "current" {}
 
-# Latest Amazon Linux 2023, resolved at plan time rather than pinned to a
-# region-specific AMI id that breaks the moment the region changes.
-data "aws_ami" "amazon_linux" {
-  most_recent = true
-  owners      = ["amazon"]
-
-  filter {
-    name   = "name"
-    values = ["al2023-ami-2023.*-x86_64"]
-  }
-
-  filter {
-    name   = "virtualization-type"
-    values = ["hvm"]
-  }
+# Key Vault names are globally unique, so derive a short stable suffix rather
+# than asking the user to invent one.
+resource "random_string" "suffix" {
+  length  = 6
+  special = false
+  upper   = false
 }
 
 locals {
@@ -31,7 +21,7 @@ locals {
       Project     = var.project_name
       Environment = var.environment
       ManagedBy   = "Terraform"
-      Template    = "aws-ec2"
+      Template    = "azure-3-tier-app"
     },
     var.tags,
   )
