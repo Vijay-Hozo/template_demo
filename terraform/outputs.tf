@@ -1,44 +1,39 @@
-output "bucket_name" {
-  description = "Name of the bucket."
-  value       = google_storage_bucket.main.name
+output "instance_id" {
+  description = "ID of the EC2 instance."
+  value       = aws_instance.web.id
 }
 
-output "bucket_url" {
-  description = "gs:// URL of the bucket."
-  value       = google_storage_bucket.main.url
+output "instance_public_ip" {
+  description = "Public IP of the instance, or null when assign_public_ip is false."
+  value       = aws_instance.web.public_ip
 }
 
-output "bucket_self_link" {
-  description = "Self link of the bucket."
-  value       = google_storage_bucket.main.self_link
+output "instance_private_ip" {
+  description = "Private IP of the instance."
+  value       = aws_instance.web.private_ip
 }
 
-output "location" {
-  description = "Where the bucket lives. Cannot be changed after creation."
-  value       = google_storage_bucket.main.location
+output "instance_url" {
+  description = "URL the instance serves on, when it has a public address."
+  value       = var.assign_public_ip ? "http://${aws_instance.web.public_ip}:${var.app_port}" : null
 }
 
-output "storage_class" {
-  description = "Default storage class for new objects."
-  value       = google_storage_bucket.main.storage_class
+output "session_manager_command" {
+  description = "Open a shell on the instance without SSH."
+  value       = "aws ssm start-session --target ${aws_instance.web.id} --region ${var.aws_region}"
 }
 
-output "versioning_enabled" {
-  description = "Whether object versioning is active."
-  value       = google_storage_bucket.main.versioning[0].enabled
+output "vpc_id" {
+  description = "ID of the VPC."
+  value       = aws_vpc.main.id
 }
 
-output "kms_key_id" {
-  description = "CMEK key protecting the bucket, or null when using Google-managed keys."
-  value       = var.use_cmek ? google_kms_crypto_key.bucket[0].id : null
+output "subnet_id" {
+  description = "ID of the public subnet."
+  value       = aws_subnet.public.id
 }
 
-output "retention_period_days" {
-  description = "WORM retention in days, or 0 when no retention policy is set."
-  value       = var.retention_period_days
-}
-
-output "gsutil_upload_example" {
-  description = "Copy a file into the bucket."
-  value       = "gcloud storage cp ./example.txt gs://${google_storage_bucket.main.name}/"
+output "security_group_id" {
+  description = "ID of the instance security group."
+  value       = aws_security_group.web.id
 }

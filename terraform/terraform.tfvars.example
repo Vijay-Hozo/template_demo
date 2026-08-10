@@ -1,58 +1,23 @@
 # Copy to terraform.tfvars and adjust. terraform.tfvars is gitignored and is
 # excluded from VCS pushes, so it never lands in a pull request.
 
-# Required. Find it with: gcloud config get-value project
-project_id = "my-gcp-project-id"
-
 project_name = "synfra-app"
 environment  = "dev"
-region       = "us-central1"
+aws_region   = "us-east-1"
 
-# ── Bucket ───────────────────────────────────────────────────────────────────
-# Leave null to generate one. GCS bucket names share a single global namespace
-# across all of Google Cloud, so a fixed name may already be taken.
-bucket_name = null
+vpc_cidr           = "10.0.0.0/16"
+public_subnet_cidr = "10.0.1.0/24"
+assign_public_ip   = true
 
-# A region (us-central1), dual-region (NAM4) or multi-region (US).
-# CANNOT be changed after creation.
-location      = "US"
-storage_class = "STANDARD"
+# Narrow this to your office/VPN range — the default exposes the port to the
+# whole internet.
+ingress_cidr = "0.0.0.0/0"
+app_port     = 80
 
-force_destroy = false
+instance_type    = "t3.micro"
+root_volume_size = 20
 
-# ── Access control ───────────────────────────────────────────────────────────
-public_access_prevention = "enforced"
-
-reader_members = []
-writer_members = []
-# writer_members = ["serviceAccount:app@my-project.iam.gserviceaccount.com"]
-
-# ── Data protection ──────────────────────────────────────────────────────────
-# Versioning and a retention policy are mutually exclusive in GCS.
-versioning_enabled = true
-
-retention_period_days   = 0
-retention_policy_locked = false
-
-access_log_bucket = null
-
-# ── Encryption ───────────────────────────────────────────────────────────────
-# Google-managed keys are free and always on. CMEK adds ~$1/month per key plus
-# an audit trail and revocable access.
-use_cmek            = false
-kms_rotation_period = "7776000s" # 90 days
-
-# ── Lifecycle ────────────────────────────────────────────────────────────────
-# Off by default: Nearline/Coldline have minimum storage durations and retrieval
-# fees, so tiering hot data costs more, not less.
-enable_class_transitions = false
-nearline_after_days      = 30
-coldline_after_days      = 90
-
-noncurrent_version_expiry_days = 90
-keep_newer_versions            = 3
-
-labels = {
-  owner       = "platform-team"
-  cost-center = "engineering"
+tags = {
+  Owner      = "platform-team"
+  CostCenter = "engineering"
 }
